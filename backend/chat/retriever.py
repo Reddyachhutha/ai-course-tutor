@@ -17,7 +17,7 @@ class Retriever:
         self.top_k = settings.TOP_K_RESULTS
         print("Retriever ready (Gemini Embeddings)")
 
-    def retrieve(self, question: str, top_k: Optional[int] = None) -> List[Dict[str, Any]]:
+    def retrieve(self, question: str, top_k: Optional[int] = None, source_filter: Optional[str] = None) -> List[Dict[str, Any]]:
         """
         Embeds the query and fetches top K relevant chunks from vector store.
         """
@@ -28,14 +28,17 @@ class Retriever:
             raise ValueError("Question must be at least 3 characters long.")
             
         k = top_k or self.top_k
-        logger.info(f"Retrieving top {k} contexts for query: '{question}'")
+        logger.info(f"Retrieving top {k} contexts for query: '{question}' source_filter={source_filter}")
 
         try:
             # Embed question
             query_embedding = self.embedder.embed_query(question)
             
             # Query vector store
-            results = self.vector_store.query(query_vector=query_embedding, n_results=k)
+            if source_filter:
+                results = self.vector_store.query_by_source(query_vector=query_embedding, source_filter=source_filter, n_results=k)
+            else:
+                results = self.vector_store.query(query_vector=query_embedding, n_results=k)
             
             if not results:
                 return []

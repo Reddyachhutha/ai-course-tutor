@@ -465,7 +465,7 @@ POST /upload endpoint receives file
 Validate: .pdf extension + under 50MB
               │
               ▼
-Save temp file to ./uploads/
+Save temp file to ./temp_uploads/
               │
               ▼
 parse_pdf() → extract text from 39 pages
@@ -540,9 +540,10 @@ Return full ChatResponse with:
 
 ## 🔌 API Endpoint Reference
 
-### System Endpoints
+### System & UI
 | Method | Endpoint | Description | Tags |
 |--------|----------|-------------|------|
+| GET | / | Web UI (upload, chat, quiz, knowledge base) | — |
 | GET | /health | System status, loaded docs, chunk count | System |
 
 ### Ingestion Endpoints
@@ -565,6 +566,15 @@ Return full ChatResponse with:
 | DELETE | /chat/history/{id} | Clear session memory | RAG Chat |
 | GET | /chat/sessions | List all active sessions | RAG Chat |
 
+### Quiz Endpoints
+| Method | Endpoint | Description | Tags |
+|--------|----------|-------------|------|
+| POST | /quiz/generate | Generate custom quiz from course material | Quiz |
+| GET | /quiz/quick/{topic} | Quick 5-question MCQ quiz | Quiz |
+| POST | /quiz/adaptive | Adaptive quiz from recent performance | Quiz |
+| POST | /quiz/submit-answers | Submit and score full quiz | Quiz |
+| POST | /quiz/grade-answer | Grade a single answer with feedback | Quiz |
+
 ---
 
 ## Testing Strategy
@@ -583,8 +593,10 @@ tests/test_week1_improved.py  → 10 tests
   test_09  Embedder handles empty input
   test_10  VectorStore full cycle test
 
-tests/test_week2_gemini.py    → 10 tests
+tests/test_week2_gemini.py    → 10 tests (live Gemini API)
   test_01  Gemini embedder returns 768 dims
+
+tests/test_quiz_endpoints.py → 6 tests (mocked quiz API)
   test_02  Retriever fetches relevant chunks
   test_03  Retriever rejects empty questions
   test_04  Retriever formats context correctly
@@ -601,11 +613,11 @@ tests/test_week2_gemini.py    → 10 tests
 # Week 1 Pipeline Tests
 uv run python tests/test_week1_improved.py
 
-# Week 2 RAG Tests
+# Week 2 RAG Tests (live API)
 uv run python tests/test_week2_gemini.py
 
-# Live API Tests (server must be running)
-uv run python scratch/test_endpoints.py
+# Quiz API Tests
+uv run python -m unittest tests.test_quiz_endpoints -v
 ```
 
 ### Edge Cases Covered
@@ -678,9 +690,13 @@ API Edge Cases:
 │  ✅ RAG Chain Orchestrator with timing                  │
 │  ✅ 4 Chat Endpoints with Pydantic schemas              │
 │  │                                                      │
-│  WEEK 3  [NEXT]  Stay tuned!                            │
+│  WEEK 3  [COMPLETE]  Quiz + Web UI                      │
+│  ✅ Quiz generation (MCQ, T/F, short answer, mixed)     │
+│  ✅ Adaptive & quick quizzes                              │
+│  ✅ Submit / grade answers (SQLite quiz store)          │
+│  ✅ Web UI at / (frontend/)                             │
 │  │                                                      │
-│  WEEK 4  [PENDING]  Stay tuned!                         │
+│  WEEK 4  [NEXT]  Stay tuned!                            │
 │                                                         │
 +─────────────────────────────────────────────────────────+
 ```
@@ -688,8 +704,8 @@ API Edge Cases:
 Roadmap:
 - **Week 1 (COMPLETE)**: PDF Ingestion Pipeline (Parse -> Chunk -> Embed -> ChromaDB storage)
 - **Week 2 (COMPLETE)**: Cloud RAG Chat Pipeline with Conversation Memory & Citations
-- **Week 3 (NEXT)**: Stay tuned!
-- **Week 4 (PENDING)**: Stay tuned!
+- **Week 3 (COMPLETE)**: Quiz system, grading, SQLite persistence, web UI
+- **Week 4 (NEXT)**: Stay tuned!
 
 ---
 
@@ -707,7 +723,7 @@ Roadmap:
 ```bash
 # Step 1: Clone repository
 git clone [GITHUB_URL]
-cd ai-tutor
+cd ai-course-tutor
 
 # Step 2: Install all dependencies
 uv sync
@@ -725,21 +741,15 @@ uv run uvicorn backend.main:app --reload --port 8000
 
 ### First Test
 ```bash
-# Open Swagger UI
-http://localhost:8000/docs
+# Start server
+uv run uvicorn backend.main:app --reload --port 8000
 
-# Check health
-GET /health
+# Open Web UI
+http://localhost:8000
 
-# Upload a PDF (any PDF works)
-POST /upload → attach your PDF
-
-# Ask a question
-POST /chat
-{
-  "question": "What are the main topics covered?",
-  "session_id": "my_first_test"
-}
+# 1. Upload a PDF (Upload tab)
+# 2. Chat or Quiz from the UI
+# Or use Swagger: http://localhost:8000/docs
 ```
 
 ### Where to Add New Features
@@ -763,12 +773,15 @@ New response schema?     → backend/models/schemas.py
 | Backend Framework | FastAPI | 0.110+ | REST API |
 | Language | Python | 3.11+ | Core |
 | LLM | Gemini Flash 3 | Latest | Answer generation |
-| Embeddings | Gemini API | text-embedding-004 | Vector creation |
-| Vector Database | ChromaDB | 0.4+ | Similarity search |
+| Gemini SDK | google-genai | 1.0+ | LLM + embeddings API |
+| Embeddings | gemini-embedding-001 | 768-dim | Vector creation |
+| Vector Database | ChromaDB | 1.5+ | Similarity search |
+| Quiz Storage | SQLite | quiz_data.db | Quiz persistence |
 | PDF Parser | PyPDF2 | 3.0+ | Text extraction |
-| Text Splitter | LangChain | 0.1+ | Semantic chunking |
+| Text Splitter | langchain-text-splitters | 1.1+ | Semantic chunking |
+| Frontend | HTML/CSS/JS | — | Web UI at / |
 | Validation | Pydantic v2 | 2.0+ | Type safety |
-| Package Manager | uv | Latest | Dependency management |
+| Package Manager | uv | Latest | pyproject.toml + uv.lock |
 | Platform | Windows + Mac | Any | Cross-platform |
 
 ---

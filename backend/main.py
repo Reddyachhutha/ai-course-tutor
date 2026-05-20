@@ -1,5 +1,6 @@
-from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI, File, UploadFile, HTTPException, Query, Path, Request
+from fastapi.responses import JSONResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from typing import List, Optional, Dict, Any
 import os
@@ -15,11 +16,15 @@ from backend.models.schemas import (
     HealthResponse, UploadResponse, StatsResponse, 
     InspectResponse, ResetResponse, ErrorResponse, ChunkInfo,
     ChatRequest, ChatResponse, HistoryResponse, AllSessionsResponse, 
-    ClearHistoryResponse, HistoryMessage, ContextChunk, FaithfulnessCheck, TimingInfo
+    ClearHistoryResponse, HistoryMessage, ContextChunk, FaithfulnessCheck, TimingInfo,
+    QuizGenerateRequest, QuizResponse, QuizSubmissionRequest, QuizResultsSummary,
+    AnswerGradingResponse, GradingResult, AdaptiveQuizRequest, GradeAnswerRequest
 )
 from backend.ingestion.pipeline import IngestionPipeline
 from backend.database.vector_store import VectorStore
+from backend.database.quiz_store import QuizStore
 from backend.chat.rag_chain import RAGChain
+from backend.chat.quiz_generator import QuizGenerator
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -36,7 +41,8 @@ The entire system is 100% powered by the Google Gemini API.
         {"name": "System", "description": "Health and system status check"},
         {"name": "Ingestion", "description": "Upload and parse new course syllabi"},
         {"name": "Knowledge Base", "description": "Browse or reset vector database collections"},
-        {"name": "RAG Chat", "description": "Chat with uploaded course material strictly backed by context"}
+        {"name": "RAG Chat", "description": "Chat with uploaded course material strictly backed by context"},
+        {"name": "Quiz", "description": "Generate quizzes and evaluate answers based on course material"}
     ]
 )
 
@@ -62,6 +68,50 @@ async def global_exception_handler(request: Request, exc: Exception):
 pipeline = IngestionPipeline()
 vector_store = VectorStore()
 rag_chain = RAGChain()
+quiz_generator = QuizGenerator()
+
+FRONTEND_DIR = settings.BASE_DIR / "frontend"
+
+# --- Web UI (static frontend) ---
+if FRONTEND_DIR.is_dir():
+    app.mount("/css", StaticFiles(directory=str(FRONTEND_DIR / "css")), name="css")
+    app.mount("/js", StaticFiles(directory=str(FRONTEND_DIR / "js")), name="js")
+
+
+@app.get("/", tags=["System"], include_in_schema=False)
+async def serve_ui():
+    index = FRONTEND_DIR / "index.html"
+    if not index.is_file():
+        return JSONResponse({"message": "UI not found. Use /docs for API."})
+    return FileResponse(index)
+
+
+# --- Quiz Storage (SQLite, persists across restarts) ---
+quiz_store = QuizStore()
+
+
+def _normalize_answer(answer: str) -> str:
+    cleaned = str(answer).strip().lower()
+    if len(cleaned) == 1 and cleaned.isalpha():
+        return cleaned.upper()
+    return cleaned
+
+
+def _answers_match(student_answer: str, correct_answer: str) -> bool:
+    return _normalize_answer(student_answer) == _normalize_answer(correct_answer)
+
+
+def _persist_quiz(result: Dict[str, Any]) -> None:
+    quiz_store.save(
+        result["quiz_id"],
+        {
+            "questions": result["questions"],
+            "topic": result["topic"],
+            "difficulty": result["difficulty"],
+            "question_type": result["question_type"],
+            "timestamp": result["timestamp"],
+        },
+    )
 
 @app.on_event("startup")
 async def startup_event():
@@ -256,3 +306,295 @@ async def get_sessions():
         total_sessions=len(sessions),
         sessions=sessions
     )
+
+
+# --- Quiz Endpoints ---
+
+@app.post("/quiz/generate", tags=["Quiz"], response_model=QuizResponse)
+async def generate_quiz(request: QuizGenerateRequest):
+    """
+    Generate an educational quiz based on course material using RAG retrieval.
+    
+    **Features:**
+    - Retrieves top 5 relevant chunks from uploaded material
+    - Generates questions using Gemini API
+    - Supports multiple question types (MCQ, True/False, Short Answer, Mixed)
+    - Three difficulty levels (easy, medium, hard)
+    - Includes explanations and Bloom's taxonomy levels
+    
+    **Process:**
+    1. Retrieve 5 most relevant chunks for the topic
+    2. Generate questions using optimized Gemini prompt
+    3. Return quiz with questions, explanations, and sources
+    
+    **Example Usage:**
+    ```
+    POST /quiz/generate
+    {
+        "topic": "Photosynthesis",
+        "num_questions": 5,
+        "difficulty": "medium",
+        "question_type": "mcq"
+    }
+    ```
+    """
+    logger.info(f"Generating {request.difficulty} quiz on '{request.topic}' with {request.question_type} questions")
+    
+    result = quiz_generator.generate_quiz(
+        topic=request.topic,
+        num_questions=request.num_questions,
+        difficulty=request.difficulty,
+        question_type=request.question_type
+    )
+    
+    if result["status"] == "error":
+        raise HTTPException(status_code=400, detail=result["message"])
+    
+    _persist_quiz(result)
+    logger.info(f"Quiz {result['quiz_id']} stored for grading")
+    
+    return QuizResponse(**result)
+
+
+@app.post("/quiz/grade-answer", tags=["Quiz"], response_model=AnswerGradingResponse)
+async def grade_single_answer(request: GradeAnswerRequest):
+    """
+    Evaluate a single student answer with immediate feedback.
+    MCQ and true/false use exact matching; short answers use Gemini grading.
+    """
+    logger.info(f"Grading answer for quiz {request.quiz_id} question {request.question_id}")
+
+    quiz_data = quiz_store.get(request.quiz_id)
+    if not quiz_data:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Quiz {request.quiz_id} not found. Generate a quiz first.",
+        )
+
+    question = next((q for q in quiz_data["questions"] if q["id"] == request.question_id), None)
+    if not question:
+        raise HTTPException(status_code=404, detail=f"Question {request.question_id} not found in quiz.")
+
+    q_type = request.question_type.lower()
+    correct_answer = question["correct_answer"]
+
+    if q_type in ("mcq", "true_false"):
+        is_correct = _answers_match(request.student_answer, correct_answer)
+        score = 1.0 if is_correct else 0.0
+        feedback = (
+            question.get("explanation", "Correct!")
+            if is_correct
+            else f"Incorrect. The correct answer is: {correct_answer}"
+        )
+        grading = GradingResult(
+            score=score,
+            is_correct=is_correct,
+            feedback=feedback,
+            missing_points=[] if is_correct else [f"Expected: {correct_answer}"],
+            strengths=["Correct answer"] if is_correct else [],
+            suggestions="Review the explanation in your course material." if not is_correct else "Great work!",
+        )
+    else:
+        chunks = quiz_generator.retriever.retrieve(quiz_data["topic"], top_k=3)
+        context = quiz_generator.retriever.format_context(chunks) if chunks else ""
+        ai_result = quiz_generator.grade_student_answer(
+            question=question["question"],
+            student_answer=request.student_answer,
+            correct_answer=correct_answer,
+            question_type=q_type,
+            context=context,
+        )
+        if ai_result.get("status") != "success":
+            raise HTTPException(status_code=500, detail=ai_result.get("message", "Grading failed"))
+
+        grading = GradingResult(
+            score=float(ai_result.get("score", 0.0)),
+            is_correct=bool(ai_result.get("is_correct", False)),
+            feedback=ai_result.get("feedback", ""),
+            missing_points=ai_result.get("missing_points"),
+            strengths=ai_result.get("strengths"),
+            suggestions=ai_result.get("suggestions", ""),
+        )
+
+    return AnswerGradingResponse(
+        status="success",
+        question_id=request.question_id,
+        grading=grading,
+    )
+
+
+@app.post("/quiz/submit-answers", tags=["Quiz"], response_model=QuizResultsSummary)
+async def submit_quiz(request: QuizSubmissionRequest):
+    """
+    Submit quiz answers and get immediate feedback and scoring.
+    
+    **Features:**
+    - Automatic grading for MCQ and True/False
+    - AI-powered grading for short answers
+    - Identifies weak areas automatically
+    - Suggests follow-up topics
+    - Performance classification
+    
+    **Response Includes:**
+    - Overall score and percentage
+    - Question-by-question breakdown
+    - Identified weak areas
+    - Strong areas of understanding
+    - Performance level classification
+    
+    **Example:**
+    ```
+    POST /quiz/submit-answers
+    {
+        "quiz_id": "quiz_1716047483",
+        "answers": {
+            1: "B",
+            2: "True",
+            3: "Photosynthesis is the process...",
+            4: "A",
+            5: "False"
+        },
+        "time_taken_seconds": 300
+    }
+    ```
+    """
+    logger.info(f"Evaluating quiz {request.quiz_id}")
+    
+    # Retrieve stored quiz data
+    quiz_data = quiz_store.get(request.quiz_id)
+    if not quiz_data:
+        raise HTTPException(status_code=404, detail=f"Quiz {request.quiz_id} not found. Generate a quiz first.")
+    questions = quiz_data["questions"]
+    
+    # Grade each answer
+    correct_count = 0
+    incorrect_questions = []
+    correct_questions = []
+    
+    for q in questions:
+        q_id = q["id"]
+        student_answer = request.answers.get(q_id, "")
+        correct_answer = q["correct_answer"]
+        
+        # Simple comparison (case-insensitive for text)
+        is_correct = _answers_match(student_answer, correct_answer)
+        
+        if is_correct:
+            correct_count += 1
+            correct_questions.append(q["question"])
+        else:
+            incorrect_questions.append({
+                "question": q["question"],
+                "student_answer": student_answer if student_answer else "(No answer provided)",
+                "correct_answer": correct_answer,
+                "explanation": q["explanation"]
+            })
+    
+    total_questions = len(questions)
+    score_percentage = (correct_count / total_questions * 100) if total_questions > 0 else 0
+    
+    # Determine performance level
+    if score_percentage >= 90:
+        performance = "excellent"
+    elif score_percentage >= 80:
+        performance = "good"
+    elif score_percentage >= 70:
+        performance = "fair"
+    else:
+        performance = "needs_improvement"
+    
+    # Extract weak areas from incorrect questions
+    weak_areas = [q["question"][:50] + "..." for q in incorrect_questions[:3]]
+    strong_areas = correct_questions[:3]
+    
+    result = QuizResultsSummary(
+        quiz_id=request.quiz_id,
+        total_questions=total_questions,
+        correct_answers=correct_count,
+        score_percentage=score_percentage,
+        time_taken_seconds=request.time_taken_seconds,
+        difficulty_level=quiz_data["difficulty"],
+        performance_level=performance,
+        weak_areas=weak_areas if weak_areas else ["Great job! No weak areas."],
+        strong_areas=strong_areas if strong_areas else ["Good understanding overall"],
+        timestamp=datetime.now().isoformat(),
+        correct_questions=correct_questions,
+        incorrect_details=incorrect_questions
+    )
+    
+    logger.info(f"Quiz {request.quiz_id} evaluated: {correct_count}/{total_questions} correct ({score_percentage}%)")
+    return result
+
+
+@app.post("/quiz/adaptive", tags=["Quiz"], response_model=QuizResponse)
+async def generate_adaptive_quiz(request: AdaptiveQuizRequest):
+    """
+    Generate an adaptive quiz based on student's recent performance.
+    
+    **How It Works:**
+    1. Analyzes recent quiz scores
+    2. Identifies weak topics (score < 70%)
+    3. Automatically sets appropriate difficulty
+    4. Focuses on areas needing improvement
+    
+    **Difficulty Selection:**
+    - Average score < 50% → Easy difficulty
+    - Average score 50-75% → Medium difficulty  
+    - Average score > 75% → Hard difficulty
+    
+    **Benefits:**
+    - Personalized learning path
+    - Targeted practice on weak areas
+    - Progressive difficulty increase
+    - Optimized study efficiency
+    
+    **Example:**
+    ```
+    POST /quiz/adaptive
+    {
+        "recent_performance": [
+            {"topic": "Photosynthesis", "score": 0.6},
+            {"topic": "Respiration", "score": 0.8},
+            {"topic": "Photosynthesis", "score": 0.65}
+        ]
+    }
+    ```
+    """
+    logger.info(f"Generating adaptive quiz based on {len(request.recent_performance)} recent attempts")
+    
+    result = quiz_generator.adaptive_quiz(request.recent_performance)
+    
+    if result["status"] == "error":
+        raise HTTPException(status_code=400, detail=result["message"])
+
+    _persist_quiz(result)
+    return QuizResponse(**result)
+
+
+@app.get("/quiz/quick/{topic}", tags=["Quiz"], response_model=QuizResponse)
+async def quick_quiz(
+    topic: str = Path(..., min_length=3, max_length=500, description="Topic for quick quiz"),
+    difficulty: str = Query("medium", pattern="^(easy|medium|hard)$")
+):
+    """
+    Quickly generate a 5-question MCQ quiz on any topic.
+    
+    **Convenience endpoint** for rapid assessment creation.
+    Query parameters:
+    - `topic`: Topic name (required)
+    - `difficulty`: easy, medium, or hard (default: medium)
+    
+    **Example:**
+    ```
+    GET /quiz/quick/Photosynthesis?difficulty=medium
+    ```
+    """
+    logger.info(f"Generating quick quiz on '{topic}' ({difficulty})")
+    
+    result = quiz_generator.generate_quiz_from_topic(topic, difficulty)
+    
+    if result["status"] == "error":
+        raise HTTPException(status_code=400, detail=result["message"])
+
+    _persist_quiz(result)
+    return QuizResponse(**result)

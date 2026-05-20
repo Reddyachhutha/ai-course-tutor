@@ -1,86 +1,102 @@
-# 💻 Contributing Guide
+# Contributing Guide
 
-Welcome! This guide helps new contributors get started quickly.
+Thanks for contributing to AI Course Tutor.
 
-## 🧰 Prerequisites
+## Prerequisites
+
 - Python 3.11+
-- `uv` package manager
-- Google API Key (for Gemini Flash 3)
+- [uv](https://github.com/astral-sh/uv)
+- Google API key (`GOOGLE_API_KEY` in `.env`)
 
-## 🔧 Setup
+## Setup
 
 ```bash
-# Clone the repository
 git clone https://github.com/anandmehak/Project-1-Education-EdTech---Generative-AI-Tutor-Adaptive-Learning-Platform.git
 cd ai-course-tutor
 
-# Create .env file
-echo "GOOGLE_API_KEY=your_key_here" > .env
+cp .env.example .env
+# Add GOOGLE_API_KEY to .env
 
-# Install dependencies
 uv sync
 ```
 
-## 🏃‍♂️ Running the App
+## Run locally
 
 ```bash
-# Start the API
 uv run uvicorn backend.main:app --reload --port 8000
 ```
 
-Access:
-- **API Docs**: [http://localhost:8000/docs](http://localhost:8000/docs)
-- **Health**: [http://localhost:8000/health](http://localhost:8000/health)
+| URL | Use |
+|-----|-----|
+| http://localhost:8000 | Web UI |
+| http://localhost:8000/docs | Swagger |
+| http://localhost:8000/health | Health |
 
-## 🧪 Running Tests
+Use `.venv` with `uv` (not a separate `venv` folder) to avoid environment mismatch warnings.
+
+## Tests
 
 ```bash
-# Run core test suite
 uv run python tests/test_week1_improved.py
-
-# Run individual test
-uv run python -c "from tests.test_week1_improved import test_01_config_loads; test_01_config_loads()"
+uv run python -m unittest tests.test_quiz_endpoints -v
+uv run python tests/test_week2_gemini.py   # requires API key; calls Gemini
 ```
 
-## 📁 Project Structure
+## Project structure
 
 ```text
 ai-course-tutor/
 ├── backend/
-│   ├── main.py               # FastAPI app
-│   ├── config.py             # Environment loader
-│   ├── models/schemas.py     # Pydantic response models
-│   ├── ingestion/
-│   │   ├── pdf_parser.py     # PDF text extraction
-│   │   ├── chunker.py        # Text splitting
-│   │   ├── embedder.py       # Cloud Gemini embeddings
-│   │   └── pipeline.py       # Orchestration
-│   └── database/
-│       └── vector_store.py   # ChromaDB interface
+│   ├── main.py
+│   ├── config.py
+│   ├── gemini_client.py
+│   ├── models/schemas.py
+│   ├── ingestion/          # pdf_parser, chunker, embedder, pipeline
+│   ├── chat/               # retriever, generator, rag_chain, memory, quiz_generator
+│   └── database/           # vector_store, quiz_store
+├── frontend/               # Web UI
+│   ├── index.html
+│   ├── css/app.css
+│   └── js/{api.js, app.js}
 ├── tests/
-│   └── test_week1_improved.py # Edge case testing
-├── uploads/                  # Temporary upload storage
-└── chroma_data/              # Persistent vector storage
+├── pyproject.toml          # Dependencies — run `uv sync` after changes
+└── uv.lock
 ```
 
-## 📝 Coding Standards
-- Write type hints everywhere
-- All functions have docstrings
-- Error handling for every edge case
-- No print statements in production logic
-- Use `pathlib.Path` for file paths
-- Windows-compatible paths only
+## Where to change things
 
-## 🌱 Branching Strategy
-- `main` — stable, deployable version
-- `dev` — integration branch
-- **Feature branches**: `feat/upload-validation`, `fix/chunk-size-bug`
+| Change | File |
+|--------|------|
+| New API route | `backend/main.py` |
+| Request/response shape | `backend/models/schemas.py` |
+| PDF parsing | `backend/ingestion/pdf_parser.py` |
+| Chunking | `backend/ingestion/chunker.py` |
+| Embeddings | `backend/ingestion/embedder.py` |
+| Vector DB | `backend/database/vector_store.py` |
+| Chat / RAG | `backend/chat/rag_chain.py`, `generator.py` |
+| Quizzes | `backend/chat/quiz_generator.py`, `database/quiz_store.py` |
+| Web UI | `frontend/` |
+| Dependencies | `pyproject.toml` then `uv sync` |
 
-Create pull requests into `dev`.
+## Standards
 
-## 🚀 Deployment
-Use Docker or run directly with:
+- Type hints and docstrings on public functions
+- Handle edge cases (empty input, API errors, missing uploads)
+- Use `pathlib.Path` for paths
+- Prefer `google-genai` (`backend/gemini_client.py`), not `google-generativeai`
+
+## Branching
+
+- `main` — stable
+- `dev` — integration
+- Feature branches: `feat/...`, `fix/...`
+
+Open PRs into `dev`.
+
+## Production run
 
 ```bash
 uv run uvicorn backend.main:app --host 0.0.0.0 --port 8000
 ```
+
+See [INSTALLATION.md](INSTALLATION.md) for Docker and troubleshooting.

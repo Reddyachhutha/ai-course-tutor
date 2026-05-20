@@ -16,6 +16,7 @@ wheels/
 chroma_data/
 temp_uploads/
 uploads/
+quiz_data.db
 
 # Agent / Tooling
 .agent/

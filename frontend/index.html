@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI Course Tutor</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,600;0,9..40,700;1,9..40,400&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <h1>AI Course Tutor</h1>
+        <p>RAG · Quiz · Syllabus-only answers</p>
+      </div>
+      <nav>
+        <button class="nav-btn active" data-panel="dashboard">Dashboard</button>
+        <button class="nav-btn" data-panel="upload">Upload PDF</button>
+        <button class="nav-btn" data-panel="chat">Chat</button>
+        <button class="nav-btn" data-panel="quiz">Quiz</button>
+        <button class="nav-btn" data-panel="knowledge">Knowledge Base</button>
+      </nav>
+      <div class="sidebar-footer" id="sidebar-health">Checking API…</div>
+      <a href="/docs" target="_blank" rel="noopener" class="nav-btn" style="margin-top:0.5rem;font-size:0.8rem">API Docs ↗</a>
+    </aside>
+
+    <main class="main">
+      <!-- Dashboard -->
+      <section id="panel-dashboard" class="panel active">
+        <div class="panel-header">
+          <h2>Dashboard</h2>
+          <p>System health and knowledge base overview</p>
+        </div>
+        <div class="grid-3">
+          <div class="card">
+            <h3>API Status</h3>
+            <p id="health-status">—</p>
+          </div>
+          <div class="card">
+            <h3>Chunks</h3>
+            <p class="stat-value" id="stat-chunks">—</p>
+          </div>
+          <div class="card">
+            <h3>Documents</h3>
+            <p class="stat-value" id="stat-docs">—</p>
+          </div>
+        </div>
+        <div class="grid-2" style="margin-top:1rem">
+          <div class="card">
+            <h3>Loaded PDFs</h3>
+            <ul id="doc-list" class="chunk-list"><li class="empty-state">Loading…</li></ul>
+          </div>
+          <div class="card">
+            <h3>Model</h3>
+            <p class="stat-value" id="stat-model" style="font-size:1rem">—</p>
+            <p style="color:var(--muted);font-size:0.85rem;margin-top:0.5rem">Answers are grounded only in uploaded course material.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- Upload -->
+      <section id="panel-upload" class="panel">
+        <div class="panel-header">
+          <h2>Upload Course Material</h2>
+          <p>PDFs are parsed, chunked, embedded, and stored in ChromaDB</p>
+        </div>
+        <div class="card">
+          <div class="dropzone" id="dropzone">
+            <input type="file" id="file-input" accept="application/pdf,.pdf">
+            <p><strong>Drop a PDF here</strong> or click to browse</p>
+            <p style="font-size:0.8rem;margin-top:0.5rem">Max 50 MB · PDF only</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-upload">Choose file</button>
+          </div>
+          <div id="upload-result" class="results-box hidden" style="margin-top:1rem"></div>
+        </div>
+      </section>
+
+      <!-- Chat -->
+      <section id="panel-chat" class="panel">
+        <div class="panel-header">
+          <h2>Ask Your Tutor</h2>
+          <p>Questions answered strictly from uploaded syllabus content</p>
+        </div>
+        <div class="chat-layout">
+          <div>
+            <div class="chat-messages" id="chat-messages">
+              <p class="empty-state">Ask anything about your uploaded course material.</p>
+            </div>
+            <div class="chat-input-row">
+              <input type="text" id="chat-question" placeholder="e.g. What are the main topics in chapter 1?" maxlength="1000">
+              <button class="btn btn-primary" id="btn-send">Send</button>
+            </div>
+          </div>
+          <div class="card">
+            <h3>Session</h3>
+            <label for="session-id">Session ID</label>
+            <input type="text" id="session-id" value="student_001">
+            <div class="btn-row">
+              <button class="btn btn-secondary" id="btn-load-history">Load history</button>
+              <button class="btn btn-danger" id="btn-clear-chat">Clear</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Quiz -->
+      <section id="panel-quiz" class="panel">
+        <div class="panel-header">
+          <h2>Quiz</h2>
+          <p>Generate, take, and submit quizzes from your course material</p>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <h3>Generate quiz</h3>
+            <label>Topic</label>
+            <input type="text" id="quiz-topic" placeholder="e.g. Photosynthesis" value="Introduction">
+            <label>Questions (1–10)</label>
+            <input type="number" id="quiz-num" min="1" max="10" value="5">
+            <label>Difficulty</label>
+            <select id="quiz-difficulty">
+              <option value="easy">Easy</option>
+              <option value="medium" selected>Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+            <label>Type</label>
+            <select id="quiz-type">
+              <option value="mcq">Multiple choice</option>
+              <option value="true_false">True / False</option>
+              <option value="short_answer">Short answer</option>
+              <option value="mixed">Mixed</option>
+            </select>
+            <button class="btn btn-primary" id="btn-generate-quiz">Generate</button>
+          </div>
+
+          <div class="card">
+            <h3>Quick quiz (5 MCQ)</h3>
+            <label>Topic</label>
+            <input type="text" id="quick-topic" placeholder="Topic name">
+            <label>Difficulty</label>
+            <select id="quick-difficulty">
+              <option value="easy">Easy</option>
+              <option value="medium" selected>Medium</option>
+              <option value="hard">Hard</option>
+            </select>
+            <button class="btn btn-secondary" id="btn-quick-quiz">Quick quiz</button>
+
+            <h3 style="margin-top:1.25rem">Adaptive quiz</h3>
+            <p style="font-size:0.8rem;color:var(--muted);margin-bottom:0.5rem">Recent performance (topic + score 0–1)</p>
+            <div id="perf-rows" class="performance-row"></div>
+            <button type="button" class="btn btn-secondary" id="btn-add-perf" style="margin-bottom:0.5rem">+ Add row</button>
+            <button class="btn btn-secondary" id="btn-adaptive-quiz">Adaptive quiz</button>
+          </div>
+        </div>
+
+        <div id="quiz-meta" class="card hidden" style="margin-top:1rem">
+          <p>Quiz <code id="quiz-id-display"></code> · <span id="quiz-topic-display"></span> · <span id="quiz-difficulty-display"></span></p>
+        </div>
+
+        <div id="quiz-questions" style="margin-top:1rem"></div>
+
+        <div class="btn-row" id="quiz-actions" style="margin-top:1rem">
+          <button class="btn btn-primary" id="btn-submit-quiz">Submit all answers</button>
+        </div>
+
+        <div id="quiz-results" class="hidden"></div>
+
+        <div id="grade-one-panel" class="card hidden" style="margin-top:1rem">
+          <h3>Grade single answer</h3>
+          <label>Question</label>
+          <select id="grade-qid"></select>
+          <label>Answer override (optional for MCQ — uses selection above)</label>
+          <input type="text" id="grade-answer" placeholder="Or type answer for short-answer">
+          <button class="btn btn-secondary" id="btn-grade-one">Grade this question</button>
+          <div id="grade-result" class="results-box" style="margin-top:0.75rem"></div>
+        </div>
+      </section>
+
+      <!-- Knowledge -->
+      <section id="panel-knowledge" class="panel">
+        <div class="panel-header">
+          <h2>Knowledge Base</h2>
+          <p>Inspect stored chunks or reset the vector database</p>
+        </div>
+        <div class="card">
+          <label>Sample chunks to show</label>
+          <input type="number" id="inspect-limit" min="1" max="20" value="5">
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-inspect">Inspect</button>
+            <button class="btn btn-danger" id="btn-reset">Reset database</button>
+          </div>
+          <ul id="chunk-list" class="chunk-list" style="margin-top:1rem"></ul>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -3,6 +3,7 @@ import time
 import logging
 from typing import Dict, Any, Optional, Callable
 from pathlib import Path
+from datetime import datetime
 from backend.ingestion.pdf_parser import extract_text_from_pdf
 from backend.ingestion.chunker import chunk_text
 from backend.ingestion.embedder import Embedder
@@ -50,6 +51,9 @@ class IngestionPipeline:
             if progress_callback: progress_callback("chunking", 50)
             t_start = time.time()
             chunks = chunk_text(parse_res["text"], filename)
+            upload_time = datetime.now().replace(microsecond=0).isoformat() + "Z"
+            for chunk in chunks:
+                chunk["upload_time"] = upload_time
             step_times["chunking"] = round(time.time() - t_start, 2)
             
             if not chunks:

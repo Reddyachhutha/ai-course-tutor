@@ -93,9 +93,8 @@ class ImprovedTestSuite(unittest.TestCase):
         def check():
             emb = Embedder()
             # We mock the generate_embeddings for a quick check or use real one
-            # all-MiniLM-L6-v2 is 384
             res = emb.generate_embeddings([{"text": "test question", "chunk_id": "1"}])
-            self.assertEqual(len(res[0]["embedding"]), 384)
+            self.assertEqual(len(res[0]["embedding"]), 768)
             self.assertIsInstance(res[0]["embedding"][0], float)
         self.run_test_case("TEST 08 Embedder Dims", check)
 

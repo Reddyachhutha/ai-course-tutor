@@ -1,6 +1,5 @@
-def main():
-    print("Hello from project-1!")
-
+"""Entry point: run the FastAPI app with uvicorn."""
+import uvicorn
 
 if __name__ == "__main__":
-    main()
+    uvicorn.run("backend.main:app", host="0.0.0.0", port=8000, reload=True)
